@@ -2420,6 +2420,10 @@ function demoStore({owner, repo, branch, path, validate}) {
       noAccess();
     }
     if (!res.ok) fail("NETWORK", "GitHub işlemi doğrulanamadı. Ortak dosyayı ve bağlantıyı kontrol edin.");
+    if (url === base && auth.startsWith("ghp_") &&
+        res.headers?.get("x-oauth-scopes")?.trim() !== "public_repo") {
+      fail("NO_ACCESS", "Bu klasik anahtar kabul edilmedi. Yalnız public_repo yetkisi kabul edilir.");
+    }
     try { return await res.json(); } catch {
       fail("NETWORK", "GitHub yanıtı okunamadı. Kayıt durumunu kontrol edin.");
     }
@@ -2428,7 +2432,7 @@ function demoStore({owner, repo, branch, path, validate}) {
     disconnect();
     const id = generation;
     const candidate = typeof token === "string" ? token.trim() : "";
-    if (!/^github_pat_[a-zA-Z0-9_]{30,245}$/.test(candidate)) noAccess();
+    if (!/^(?:github_pat_[a-zA-Z0-9_]{30,245}|ghp_[a-zA-Z0-9]{36})$/.test(candidate)) noAccess();
     const info = await request(base, candidate);
     if (id !== generation || info?.full_name?.toLowerCase() !== name.toLowerCase() ||
         info.private !== false || (info.visibility && info.visibility !== "public") ||
@@ -2437,7 +2441,7 @@ function demoStore({owner, repo, branch, path, validate}) {
     return true;
   }
   async function read() {
-    const entry = await request(file + "?ref=" + branch, key);
+    const entry = await request(file + "?ref=" + branch + "&t=" + Date.now(), key);
     if (entry?.size > limit) tooLarge();
     if (entry?.type !== "file" || !isSha(entry.sha) || entry.encoding !== "base64" ||
         typeof entry.content !== "string" || entry.content.length > limit * 1.5) invalid();
@@ -2509,7 +2513,7 @@ function adopt(d,sha){
 }
 function statusUI(){
  const el=$("#cloudMode");
- el.textContent=localFile.saving?"Kaydediliyor…":loading&&!localFile.active?"Liste açılıyor…":trialOnly?"Bu tarayıcı · Deneme":shared.connected()?"Ortak kayıt · Yazma açık":baseSha?"Ortak liste · Bağlan":"Örnekler · Bağlan";
+ el.textContent=localFile.saving?"Kaydediliyor…":loading&&!localFile.active?"Liste açılıyor…":trialOnly?"Deneme · Bu tarayıcı":shared.connected()?"Deneme · Yazma açık":baseSha?"Deneme · Ortak liste":"Örnekler · Bağlan";
  el.classList.toggle("caution",trialOnly||!!notice);
  el.disabled=localFile.saving||!localFile.active;
  $("#demoBanner").hidden=!notice;$("#demoMessage").textContent=notice;
@@ -2540,11 +2544,12 @@ async function syncDemo(force=false){
  }finally{loading=false;statusUI()}
 }
 async function login(){
- const result=modal('<div class="cloudHelp"><h2>Ortak kayda bağlan</h2><p>Ortak kayıtlardaki tüm değişiklikler herkese açıktır. Yalnızca kurgusal veri kullanın.</p><p>Yazma yetkisi olan kendi GitHub hesabınızdan sadece <b>is-dagitim-demo</b> deposu için oluşturulan, içerik okuma ve yazma izinli sınırlı anahtarı kullanın. Hesap şifrenizi girmeyin.</p><label>Kişisel erişim anahtarı<input id="demoAccess" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…" maxlength="256"></label><p class="muted">Anahtar yalnızca GitHub API’sine gönderilir. Sayfa yenilendiğinde yeniden bağlanmanız gerekir.</p></div>',[cancel,["ok","Bağlan",true]]);
+ const result=modal('<div class="cloudHelp"><h2>Ortak kayda bağlan</h2><p>Bu denemedeki ortak kayıtlar herkese açıktır. Yalnızca örnek veri kullanın. GitHub şifrenizi girmeyin, anahtarınızı paylaşmayın.</p><p>Depo sahibiyseniz yalnızca <b>is-dagitim-demo</b> için içerik okuma ve yazma izinli sınırlı bir GitHub anahtarı kullanın.</p><details><summary>Davet edilen geliştiriciler</summary><p>GitHub dış katılımcıların bu depoya yazması için klasik anahtar gerektirir. Yalnız public_repo kapsamı kabul edilir. Bu yetki hesabınızın diğer açık depolarını da kapsar. Riski kabul etmiyorsanız tarayıcıda deneme seçeneğini kullanın.</p></details><p></p><label>Kendi erişim anahtarınız<input id="demoAccess" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256"></label><p class="muted">Anahtar yalnızca GitHub API’sine gönderilir. Sayfa yenilendiğinde yeniden bağlanmanız gerekir.</p></div>',[cancel,["ok","Bağlan",true]]);
  const field=$("#demoAccess");const action=await result;
  let value=field.value.trim();field.value="";field.remove();
  if(action!=="ok")return false;
- if(!/^github_pat_[a-zA-Z0-9_]{30,245}$/.test(value))throw Error("Yalnızca bu depoya özel, sınırlı bir GitHub erişim anahtarı kullanın.");
+ if(!/^(?:github_pat_[a-zA-Z0-9_]{30,245}|ghp_[a-zA-Z0-9]{36})$/.test(value))throw Error("GitHub erişim anahtarı biçimi geçersiz.");
+ if(value.startsWith("ghp_")&&await modal('<h2>Klasik anahtarın kapsamı</h2><p>public_repo yetkisi, hesabınızla yazabildiğiniz diğer açık depolara da erişebilir. Yalnızca tüm proje geliştiricilerine güveniyorsanız ilerleyin. Başkasının anahtarını kullanmayın.</p>',[cancel,["yes","Bu oturumda kullan",true]])!=="yes")return false;
  try{await shared.connect(value)}finally{value=""}
  try{
   const current=await shared.read();
